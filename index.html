@@ -7,9 +7,9 @@
 <meta name="description" content="Turn every arrow to point up, but a square can't turn while a neighbor's dot points at it. A logic puzzle on square or hex boards.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.7 -0.7 1.4 1.4'%3E%3Crect x='-0.7' y='-0.7' width='1.4' height='1.4' rx='0.25' fill='%23b0e0b0'/%3E%3Cpath d='M0,-0.5 L0.24,-0.12 H0.09 V0.4 H-0.09 V-0.12 H-0.24 Z' fill='%23111'/%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.js"></script>
 <style>
 * {
   -webkit-tap-highlight-color: transparent;
@@ -509,9 +509,12 @@ input[type=number] {
     <noscript><p>This puzzle needs JavaScript.</p></noscript>
   </div>
 
-<script type="text/babel">
+<script>
 const { useState, useEffect, useRef } = React;
 const { createRoot } = ReactDOM;
+// htm turns html`...` templates into React elements, with no build step.
+// Components are written <${Name} />, and <//> closes the nearest one.
+const html = htm.bind(React.createElement);
 
 const HELP_SEEN_KEY = 'axle-puzzle-help-seen';
 const MIN_SIZE = 2;
@@ -937,12 +940,12 @@ const ARROW_UNIT_PATH = 'M0,-0.5 L0.24,-0.12 H0.09 V0.4 H-0.09 V-0.12 H-0.24 Z';
 // Square-board arrow: an SVG that fills the cell's content area and turns in
 // 90-degree steps. (Hex cells draw the same path directly; see HexCell.)
 function SquareArrow({ orientation }) {
-  return (
+  // The path spans y = -0.5..0.4, so shift it to be centered.
+  const transform = `rotate(${orientation * 90}) translate(0 0.05)`;
+  return html`
     <svg viewBox="-0.6 -0.6 1.2 1.2" aria-hidden="true">
-      {/* The path spans y = -0.5..0.4, so shift it to be centered. */}
-      <path className="arrow-shape" d={ARROW_UNIT_PATH} transform={`rotate(${orientation * 90}) translate(0 0.05)`} />
-    </svg>
-  );
+      <path className="arrow-shape" d=${ARROW_UNIT_PATH} transform=${transform} />
+    </svg>`;
 }
 
 // ---------- Cell descriptions (for screen readers) ----------
@@ -1001,53 +1004,50 @@ function hexViewBox(cells) {
 function HexCell({ cell, axle, free, locked, label, onClick }) {
   const [cx, cy] = hexCenter(cell);
   const interactive = !!onClick;
-  return (
-    <g
-      className={`hex ${free ? 'free' : 'blocked'}${interactive ? '' : ' static'}`}
-      transform={`translate(${cx},${cy})`}
-      {...(interactive ? {
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': label,
-        'aria-disabled': !free || locked,
-        onClick,
-        onKeyDown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
-        },
-      } : { 'aria-hidden': true })}
-    >
-      <polygon points={HEX_POINTS} />
-      <path className="arrow-shape" d={ARROW_UNIT_PATH} transform={`rotate(${axle.orientation * 60}) scale(${HEX_S})`} />
-      {axle.blocks.map((blocked, d) =>
-        blocked ? <circle key={d} className="hex-dot" cx={HEX_DOT_POSITIONS[d][0]} cy={HEX_DOT_POSITIONS[d][1]} r={3.5} /> : null
-      )}
-    </g>
-  );
+  const buttonProps = interactive ? {
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': label,
+    'aria-disabled': !free || locked,
+    onClick,
+    onKeyDown: (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
+    },
+  } : { 'aria-hidden': true };
+  return html`
+    <g className=${`hex ${free ? 'free' : 'blocked'}${interactive ? '' : ' static'}`}
+       transform=${`translate(${cx},${cy})`}
+       ...${buttonProps}>
+      <polygon points=${HEX_POINTS} />
+      <path className="arrow-shape" d=${ARROW_UNIT_PATH}
+            transform=${`rotate(${axle.orientation * 60}) scale(${HEX_S})`} />
+      ${axle.blocks.map((blocked, d) => blocked ? html`
+        <circle key=${d} className="hex-dot" r=${3.5}
+                cx=${HEX_DOT_POSITIONS[d][0]} cy=${HEX_DOT_POSITIONS[d][1]} />` : null)}
+    </g>`;
 }
 
 function HexBoardView({ board, solved, onCellClick }) {
   const { viewBox, width } = hexViewBox(board.cells);
-  return (
-    <div id="hex-box" className={solved ? 'solved' : ''}>
-      <svg viewBox={viewBox} style={{ maxWidth: Math.min(width * 1.4, 520) }}>
-        {board.cells.map((cell, i) => {
+  return html`
+    <div id="hex-box" className=${solved ? 'solved' : ''}>
+      <svg viewBox=${viewBox} style=${{ maxWidth: Math.min(width * 1.4, 520) }}>
+        ${board.cells.map((cell, i) => {
           const free = board.canRotate(i);
-          return (
-            <HexCell
-              key={i}
-              cell={cell}
-              axle={board.grid[i]}
-              free={free}
-              locked={solved}
-              onClick={() => onCellClick(i)}
-              label={describeCell(hexPosition(cell, board.radius), HEX_ARROW_NAMES[board.grid[i].orientation],
-                                  board.grid[i].blocks, HEX_SIDE_NAMES, free)}
-            />
-          );
+          const axle = board.grid[i];
+          return html`
+            <${HexCell}
+              key=${i}
+              cell=${cell}
+              axle=${axle}
+              free=${free}
+              locked=${solved}
+              onClick=${() => onCellClick(i)}
+              label=${describeCell(hexPosition(cell, board.radius), HEX_ARROW_NAMES[axle.orientation],
+                                   axle.blocks, HEX_SIDE_NAMES, free)} />`;
         })}
       </svg>
-    </div>
-  );
+    </div>`;
 }
 
 // Two hexes: the upper-left one has a dot pointing at its lower-right neighbor.
@@ -1056,12 +1056,11 @@ function HexHelpExample() {
   const { viewBox } = hexViewBox(HELP_HEX_CELLS);
   const blocker = new HexAxle(0, [false, false, true, false, false, false]);
   const blocked = new HexAxle(0, [false, false, false, false, false, false]);
-  return (
-    <svg viewBox={viewBox} aria-hidden="true">
-      <HexCell cell={HELP_HEX_CELLS[0]} axle={blocker} free={true} />
-      <HexCell cell={HELP_HEX_CELLS[1]} axle={blocked} free={false} />
-    </svg>
-  );
+  return html`
+    <svg viewBox=${viewBox} aria-hidden="true">
+      <${HexCell} cell=${HELP_HEX_CELLS[0]} axle=${blocker} free=${true} />
+      <${HexCell} cell=${HELP_HEX_CELLS[1]} axle=${blocked} free=${false} />
+    </svg>`;
 }
 
 // Uses the native <dialog> element: showModal() gives us the backdrop, Esc to
@@ -1081,19 +1080,26 @@ function HelpModal({ open, onClose, grid }) {
     }
   }, [open]);
 
-  return (
-    <dialog
-      id="help-modal"
-      ref={dialogRef}
-      aria-labelledby="help-title"
-      onClose={onClose}
-      // Clicks on the backdrop land on the <dialog> element itself.
-      onClick={(e) => { if (e.target === dialogRef.current) onClose(); }}
-    >
+  // Clicks on the backdrop land on the <dialog> element itself.
+  const closeOnBackdrop = (e) => { if (e.target === dialogRef.current) onClose(); };
+  const squareExample = html`
+    <div className="axle-row" aria-hidden="true">
+      <div className="axle-button axle-unblocked">
+        <${SquareArrow} orientation=${0} />
+        <div className="dot dot-right"></div>
+      </div>
+      <div className="axle-button axle-blocked">
+        <${SquareArrow} orientation=${0} />
+      </div>
+    </div>`;
+
+  return html`
+    <dialog id="help-modal" ref=${dialogRef} aria-labelledby="help-title"
+            onClose=${onClose} onClick=${closeOnBackdrop}>
       <div className="modal-content">
         <div className="modal-header">
           <h2 id="help-title">How to play</h2>
-          <button id="help-close" aria-label="Close help" onClick={onClose}>×</button>
+          <button id="help-close" aria-label="Close help" onClick=${onClose}>×</button>
         </div>
 
         <p className="help-goal">
@@ -1101,61 +1107,45 @@ function HelpModal({ open, onClose, grid }) {
         </p>
 
         <ul className="help-rules">
-          <li>Tap a {shape} to rotate it {hex ? '60°' : '90°'} clockwise.</li>
+          <li>Tap a ${shape} to rotate it ${hex ? '60°' : '90°'} clockwise.</li>
           <li>
-            A dot on a {shape}'s edge <strong>blocks</strong> the neighbor it
-            points at. Blocked {shapes} (<span className="legend-swatch blocked"></span> grey)
-            can't turn; free {shapes} (<span className="legend-swatch free"></span> green) can.
+            A dot on a ${shape}'s edge <strong>blocks</strong> the neighbor it
+            points at. Blocked ${shapes} (<span className="legend-swatch blocked"></span> grey)
+            can't turn; free ${shapes} (<span className="legend-swatch free"></span> green) can.
           </li>
-          <li>Dots turn along with their {shape}, so turning one {shape} can free up — or block — others.</li>
-          {hex
-            ? <li>Harder modes just add more dots.</li>
-            : <li>In <strong>Hard</strong> mode, corner dots block diagonal neighbors too.</li>}
+          <li>Dots turn along with their ${shape}, so turning one ${shape} can free up — or block — others.</li>
+          ${hex
+            ? html`<li>Harder modes just add more dots.</li>`
+            : html`<li>In <strong>Hard</strong> mode, corner dots block diagonal neighbors too.</li>`}
         </ul>
 
         <div className="help-example">
-          {hex ? (
-            <HexHelpExample />
-          ) : (
-            <div className="axle-row" aria-hidden="true">
-              <div className="axle-button axle-unblocked">
-                <SquareArrow orientation={0} />
-                <div className="dot dot-right"></div>
-              </div>
-              <div className="axle-button axle-blocked">
-                <SquareArrow orientation={0} />
-              </div>
-            </div>
-          )}
+          ${hex ? html`<${HexHelpExample} />` : squareExample}
           <p>
-            {hex
+            ${hex
               ? 'The dot on the upper-left hex points at its lower-right neighbor, so that hex is stuck until the first one turns.'
               : 'The dot on the left square points at its right neighbor, so the right square is stuck until the left one turns.'}
           </p>
         </div>
 
-        <button id="help-ok" onClick={onClose}>Got it</button>
+        <button id="help-ok" onClick=${onClose}>Got it</button>
       </div>
-    </dialog>
-  );
+    </dialog>`;
 }
 
 // ---------- App ----------
 
 function AxleCell({ axle, free, locked, onClick, label }) {
-  return (
+  return html`
     <button
-      className={`axle-button ${free ? 'axle-unblocked' : 'axle-blocked'}`}
-      onClick={onClick}
-      aria-label={label}
-      aria-disabled={!free || locked}
-    >
-      <SquareArrow orientation={axle.orientation} />
-      {DIRECTION_INFO.map(([name], d) =>
-        axle.blocksDirection(d) ? <div key={name} className={`dot dot-${name}`}></div> : null
-      )}
-    </button>
-  );
+      className=${`axle-button ${free ? 'axle-unblocked' : 'axle-blocked'}`}
+      onClick=${onClick}
+      aria-label=${label}
+      aria-disabled=${!free || locked}>
+      <${SquareArrow} orientation=${axle.orientation} />
+      ${DIRECTION_INFO.map(([name], d) =>
+        axle.blocksDirection(d) ? html`<div key=${name} className=${`dot dot-${name}`}></div>` : null)}
+    </button>`;
 }
 
 const MODES = [
@@ -1171,17 +1161,16 @@ const GRIDS = [
 
 function SizeControl({ label, value, min, max, onChange, suffix }) {
   const noun = label.toLowerCase();
-  return (
+  return html`
     <div className="input-group">
-      <span>{label}:</span>
-      <button className="size-button" aria-label={`Decrease ${noun}`}
-              disabled={value <= min} onClick={() => onChange(value - 1)}>-</button>
-      <input type="number" value={value} min={min} max={max} readOnly aria-label={label} />
-      <button className="size-button" aria-label={`Increase ${noun}`}
-              disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
-      {suffix && <span className="cell-count">{suffix}</span>}
-    </div>
-  );
+      <span>${label}:</span>
+      <button className="size-button" aria-label=${`Decrease ${noun}`}
+              disabled=${value <= min} onClick=${() => onChange(value - 1)}>-</button>
+      <input type="number" value=${value} min=${min} max=${max} readOnly aria-label=${label} />
+      <button className="size-button" aria-label=${`Increase ${noun}`}
+              disabled=${value >= max} onClick=${() => onChange(value + 1)}>+</button>
+      ${suffix && html`<span className="cell-count">${suffix}</span>`}
+    </div>`;
 }
 
 const App = () => {
@@ -1259,91 +1248,84 @@ const App = () => {
 
   const closeHelp = () => setHelpOpen(false);
 
-  return (
+  const sizeControls = grid === 'hex'
+    ? html`
+      <${SizeControl} label="Size" value=${radius} min=${MIN_RADIUS} max=${MAX_RADIUS}
+                      suffix=${`${hexCellCount(radius)} cells`}
+                      onChange=${(n) => startNewGame({ radius: n })} />`
+    : html`
+      <${React.Fragment}>
+        <${SizeControl} label="Rows" value=${rows} min=${MIN_SIZE} max=${MAX_SIZE}
+                        onChange=${(n) => startNewGame({ rows: n })} />
+        <${SizeControl} label="Cols" value=${cols} min=${MIN_SIZE} max=${MAX_SIZE}
+                        onChange=${(n) => startNewGame({ cols: n })} />
+      <//>`;
+
+  const squareBoard = () => html`
+    <div id="puzzle-box" className=${solved ? 'solved' : ''} style=${{ '--cols': puzzleState.cols }}>
+      ${Array.from({ length: puzzleState.rows }, (_, r) => html`
+        <div className="axle-row" key=${r}>
+          ${Array.from({ length: puzzleState.cols }, (_, c) => {
+            const free = puzzleState.canRotate(r, c);
+            const axle = puzzleState.getAxle(r, c);
+            return html`
+              <${AxleCell}
+                key=${c}
+                axle=${axle}
+                free=${free}
+                locked=${solved}
+                onClick=${() => handleAxleClick(r, c)}
+                label=${describeCell(`Row ${r + 1}, column ${c + 1}`, SQUARE_ARROW_NAMES[axle.orientation],
+                                     axle.blocks, SQUARE_SIDE_NAMES, free)} />`;
+          })}
+        </div>`)}
+    </div>`;
+
+  return html`
     <div>
       <div id="header">
         <h1>Axle Puzzle</h1>
-        <button id="help-button" aria-label="How to play" onClick={() => setHelpOpen(true)}>?</button>
+        <button id="help-button" aria-label="How to play" onClick=${() => setHelpOpen(true)}>?</button>
       </div>
       <div id="mode-selection">
-        {MODES.map(([m, label]) => (
+        ${MODES.map(([m, label]) => html`
           <button
-            key={m}
-            className={m === mode ? 'selected' : ''}
-            aria-pressed={m === mode}
-            onClick={() => { if (m !== mode) startNewGame({ mode: m }); }}
-          >
-            {label}
-          </button>
-        ))}
+            key=${m}
+            className=${m === mode ? 'selected' : ''}
+            aria-pressed=${m === mode}
+            onClick=${() => { if (m !== mode) startNewGame({ mode: m }); }}>
+            ${label}
+          </button>`)}
       </div>
       <div id="grid-selection" role="group" aria-label="Board shape">
         <span className="label">Board:</span>
-        {GRIDS.map(([g, label]) => (
+        ${GRIDS.map(([g, label]) => html`
           <button
-            key={g}
-            className={g === grid ? 'selected' : ''}
-            aria-pressed={g === grid}
-            onClick={() => { if (g !== grid) startNewGame({ grid: g }); }}
-          >
-            {label}
-          </button>
-        ))}
+            key=${g}
+            className=${g === grid ? 'selected' : ''}
+            aria-pressed=${g === grid}
+            onClick=${() => { if (g !== grid) startNewGame({ grid: g }); }}>
+            ${label}
+          </button>`)}
       </div>
-      <div id="row-col-inputs">
-        {grid === 'hex' ? (
-          <SizeControl label="Size" value={radius} min={MIN_RADIUS} max={MAX_RADIUS}
-                       suffix={`${hexCellCount(radius)} cells`}
-                       onChange={(n) => startNewGame({ radius: n })} />
-        ) : (
-          <>
-            <SizeControl label="Rows" value={rows} min={MIN_SIZE} max={MAX_SIZE}
-                         onChange={(n) => startNewGame({ rows: n })} />
-            <SizeControl label="Cols" value={cols} min={MIN_SIZE} max={MAX_SIZE}
-                         onChange={(n) => startNewGame({ cols: n })} />
-          </>
-        )}
-      </div>
-      {puzzleState instanceof HexBoard ? (
-        <HexBoardView board={puzzleState} solved={solved} onCellClick={handleHexClick} />
-      ) : (
-        <div id="puzzle-box" className={solved ? 'solved' : ''} style={{ '--cols': puzzleState.cols }}>
-          {Array.from({ length: puzzleState.rows }, (_, r) => (
-            <div className="axle-row" key={r}>
-              {Array.from({ length: puzzleState.cols }, (_, c) => {
-                const free = puzzleState.canRotate(r, c);
-                return (
-                  <AxleCell
-                    key={c}
-                    axle={puzzleState.getAxle(r, c)}
-                    free={free}
-                    locked={solved}
-                    onClick={() => handleAxleClick(r, c)}
-                    label={describeCell(`Row ${r + 1}, column ${c + 1}`,
-                                        SQUARE_ARROW_NAMES[puzzleState.getAxle(r, c).orientation],
-                                        puzzleState.getAxle(r, c).blocks, SQUARE_SIDE_NAMES, free)}
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-      <div id="message-box" className={solved ? 'won' : ''} role="status" aria-live="polite">
-        <span key={solved ? 'won' : status.id}>{solved ? "You Win!" : status.text}</span>
+      <div id="row-col-inputs">${sizeControls}</div>
+      ${puzzleState instanceof HexBoard
+        ? html`<${HexBoardView} board=${puzzleState} solved=${solved} onCellClick=${handleHexClick} />`
+        : squareBoard()}
+      <div id="message-box" className=${solved ? 'won' : ''} role="status" aria-live="polite">
+        <span key=${solved ? 'won' : status.id}>${solved ? 'You Win!' : status.text}</span>
       </div>
       <div id="game-controls">
-        <button id="new-game-button" onClick={() => startNewGame()}>New Game</button>
+        <button id="new-game-button" onClick=${() => startNewGame()}>New Game</button>
       </div>
       <div id="footer">
-          Designed by <a href="https://joshmermelstein.com">Josh Mermelstein</a>, Coding by Gemini
+        Designed by <a href="https://joshmermelstein.com">Josh Mermelstein</a>, Coding by Gemini
       </div>
-      <HelpModal open={helpOpen} onClose={closeHelp} grid={grid} />
-    </div>
-  );
+      <${HelpModal} open=${helpOpen} onClose=${closeHelp} grid=${grid} />
+    </div>`;
 };
 
-createRoot(document.getElementById('app')).render(<App />);
+createRoot(document.getElementById('app')).render(html`<${App} />`);
 </script>
 </body>
 </html>

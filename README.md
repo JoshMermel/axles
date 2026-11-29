@@ -13,4 +13,4 @@ Inspired by https://twistypuzzles.com/forum/viewtopic.php?t=39375 but on a squar
 
 I used Gemini for the proof of concept and then refined the UI and the puzzle generation logic by hand. Claude later helped with the help modal, the hex board, and a code review.
 
-The whole game is a single `index.html` (React + Babel loaded from a CDN), so there is no build step.
+The whole game is a single `index.html` (React and htm loaded from a CDN), so there is no build step. The game in progress is saved in your browser.
