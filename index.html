@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Axle Puzzle</title>
 <meta name="description" content="Turn every arrow to point up, but a square can't turn while a neighbor's dot points at it. A logic puzzle on square or hex boards.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.7 -0.7 1.4 1.4'%3E%3Crect x='-0.7' y='-0.7' width='1.4' height='1.4' rx='0.25' fill='%23b0e0b0'/%3E%3Cpath d='M0,-0.5 L0.24,-0.12 H0.09 V0.4 H-0.09 V-0.12 H-0.24 Z' fill='%23111'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.7 -0.7 1.4 1.4'%3E%3Crect x='-0.7' y='-0.7' width='1.4' height='1.4' rx='0.25' fill='%23b4d2f2'/%3E%3Cpath d='M0,-0.5 L0.24,-0.12 H0.09 V0.4 H-0.09 V-0.12 H-0.24 Z' fill='%23111'/%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin></script>
@@ -13,6 +13,12 @@
 <style>
 * {
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Free and blocked cells differ in lightness as well as in color. */
+:root {
+  --free-fill: #b4d2f2;
+  --blocked-fill: #efefef;
 }
 
 body {
@@ -43,6 +49,9 @@ body {
 h1 {
   color: #333;
   margin: 0 0 20px;
+  /* The side padding keeps the title clear of the help button. */
+  padding: 0 44px;
+  font-size: clamp(22px, 7.5vw, 32px);
 }
 
 /* Rapid repeated taps shouldn't trigger double-tap zoom. */
@@ -109,7 +118,7 @@ input:focus-visible {
   justify-content: center;
   align-items: center;
   box-sizing: border-box;
-  background-color: #e0e0e0;
+  background-color: var(--blocked-fill);
   position: relative;
   padding: 0;
   /* Dots scale down on small cells so they stay clear of the arrow. */
@@ -118,11 +127,11 @@ input:focus-visible {
 }
 
 .axle-blocked {
-  background-color: #e0e0e0;
+  background-color: var(--blocked-fill);
 }
 
 .axle-unblocked {
-  background-color: #b0e0b0;
+  background-color: var(--free-fill);
 }
 
 .dot {
@@ -345,8 +354,8 @@ input[type=number] {
 .hex { cursor: pointer; outline: none; }
 .hex.static { cursor: default; }
 .hex polygon { stroke: #000; stroke-width: 2; stroke-linejoin: round; }
-.hex.free polygon { fill: #b0e0b0; }
-.hex.blocked polygon { fill: #e0e0e0; }
+.hex.free polygon { fill: var(--free-fill); }
+.hex.blocked polygon { fill: var(--blocked-fill); }
 .hex:focus-visible polygon { stroke: #008CBA; stroke-width: 4; }
 .hex-dot { fill: #000; }
 
@@ -482,8 +491,8 @@ input[type=number] {
   vertical-align: -0.1em;
 }
 
-.legend-swatch.free    { background: #b0e0b0; }
-.legend-swatch.blocked { background: #e0e0e0; }
+.legend-swatch.free    { background: var(--free-fill); }
+.legend-swatch.blocked { background: var(--blocked-fill); }
 
 #help-ok {
   display: block;
@@ -586,6 +595,9 @@ function randomWalk(board, moves, enough = -1) {
   }
   return neverTurned;
 }
+
+// Length, in moves per cell, of the walk that scrambles a new puzzle.
+const SCRAMBLE_MOVES_PER_CELL = 500;
 
 // A cell that can never turn is only scenery, so a new puzzle may have such
 // cells in at most one sixth of its board. A long random walk finds them: a
@@ -746,8 +758,8 @@ class PuzzleState {
     return true;
   }
 
-  shuffle() {
-    randomWalk(this, 100 * this.grid.length);
+  shuffle(movesPerCell = 100) {
+    randomWalk(this, movesPerCell * this.grid.length);
   }
 
   clone() {
@@ -778,7 +790,7 @@ function generateRandomState(rows, cols, mode) {
     for (const axle of puzzle.grid) {
       axle.orientation = 0;
     }
-    puzzle.shuffle();
+    puzzle.shuffle(SCRAMBLE_MOVES_PER_CELL);
 
     if (!puzzle.isSolved() && !hasTooManyStuckCells(puzzle)) {
       return puzzle;
@@ -862,8 +874,8 @@ class HexBoard {
     return true;
   }
 
-  shuffle() {
-    randomWalk(this, 100 * this.grid.length);
+  shuffle(movesPerCell = 100) {
+    randomWalk(this, movesPerCell * this.grid.length);
   }
 
   clone() {
@@ -908,7 +920,7 @@ function generateHexState(radius, mode) {
     // Same two-step scramble as the square grid (see generateRandomState).
     board.shuffle();
     for (const axle of board.grid) axle.orientation = 0;
-    board.shuffle();
+    board.shuffle(SCRAMBLE_MOVES_PER_CELL);
 
     if (!board.isSolved() && !hasTooManyStuckCells(board)) return board;
   }
@@ -1152,7 +1164,7 @@ function HelpModal({ open, onClose, grid }) {
           <li>
             A dot on a ${shape}'s edge <strong>blocks</strong> the neighbor it
             points at. Blocked ${shapes} (<span className="legend-swatch blocked"></span> grey)
-            can't turn; free ${shapes} (<span className="legend-swatch free"></span> green) can.
+            can't turn; free ${shapes} (<span className="legend-swatch free"></span> blue) can.
           </li>
           <li>Dots turn along with their ${shape}, so turning one ${shape} can free up — or block — others.</li>
           ${hex
