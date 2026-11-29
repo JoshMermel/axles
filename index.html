@@ -533,6 +533,71 @@ const DIRECTION_INFO = [
   ['upleft',    -1, -1],
 ];
 
+// ---------- Random walks (shared by both boards) ----------
+
+// Plays up to `moves` random legal moves on a square or hex board. Every move
+// is reversible (an axle's blockedness depends only on its neighbors, which a
+// move doesn't change), so any state reached this way can be solved by undoing
+// the walk.
+//
+// Returns how many cells never turned, and stops early once that number is no
+// more than `enough`.
+function randomWalk(board, moves, enough = -1) {
+  const neighbors = board.grid.map((axle, i) => axle.blocks.map((_, d) => board.neighbor(i, d)));
+
+  // Rather than rescanning the board before every move, keep a count of the
+  // dots aimed at each cell, and a list of the cells with none.
+  const aimed = board.grid.map(() => 0);
+  board.grid.forEach((axle, i) => axle.blocks.forEach((dot, d) => {
+    if (dot && neighbors[i][d] >= 0) aimed[neighbors[i][d]]++;
+  }));
+  const free = [];
+  const slot = [];  // slot[i] is the position of free cell i within `free`
+  const addFree = (i) => { slot[i] = free.length; free.push(i); };
+  const removeFree = (i) => {
+    const last = free.pop();
+    if (last !== i) {
+      free[slot[i]] = last;
+      slot[last] = slot[i];
+    }
+  };
+  aimed.forEach((count, i) => { if (count === 0) addFree(i); });
+
+  const turned = board.grid.map(() => false);
+  let neverTurned = board.grid.length;
+  for (let move = 0; move < moves && free.length > 0 && neverTurned > enough; move++) {
+    const i = free[Math.floor(Math.random() * free.length)];
+    const before = board.grid[i];
+    const after = before.rotateRandomly();
+    board.grid[i] = after;
+    if (!turned[i]) {
+      turned[i] = true;
+      neverTurned--;
+    }
+
+    neighbors[i].forEach((n, d) => {
+      if (n < 0 || before.blocks[d] === after.blocks[d]) return;
+      if (after.blocks[d]) {
+        if (aimed[n]++ === 0) removeFree(n);
+      } else if (--aimed[n] === 0) {
+        addFree(n);
+      }
+    });
+  }
+  return neverTurned;
+}
+
+// A cell that can never turn is only scenery, so a new puzzle may have such
+// cells in at most one sixth of its board. A long random walk finds them: a
+// cell that hasn't turned by the end of it is taken to be stuck.
+function hasTooManyStuckCells(puzzle) {
+  const cells = puzzle.grid.length;
+  const allowed = Math.floor(cells / 6);
+  return randomWalk(puzzle.clone(), 1000 * cells, allowed) > allowed;
+}
+
+// ---------- Square grid ----------
+
 class Axle {
   constructor(orientation, blocks) {
     this.orientation = orientation;
@@ -661,6 +726,14 @@ class PuzzleState {
     }
   }
 
+  // Index in grid of the neighbor of cell i in direction d, or -1 if off the
+  // board.
+  neighbor(i, d) {
+    const r = Math.floor(i / this.cols) + DIRECTION_INFO[d][1];
+    const c = i % this.cols + DIRECTION_INFO[d][2];
+    return this.inBounds(r, c) ? r * this.cols + c : -1;
+  }
+
   // An axle can turn unless some neighbor has a dot pointing at it.
   canRotate(r, c) {
     for (let d = 0; d < 8; d++) {
@@ -673,30 +746,8 @@ class PuzzleState {
     return true;
   }
 
-  getRotatableAxles() {
-    const rotatableAxles = [];
-    for (let r = 0; r < this.rows; r++) {
-      for (let c = 0; c < this.cols; c++) {
-        if (this.canRotate(r, c)) {
-          rotatableAxles.push({ row: r, col: c });
-        }
-      }
-    }
-    return rotatableAxles;
-  }
-
-  // Random walk of legal moves. Every move is reversible (an axle's
-  // blockedness depends only on its neighbors, which a move doesn't change),
-  // so any state reached this way can be solved by undoing the walk.
   shuffle() {
-    for (let i = 0; i < 100 * this.rows * this.cols; i++) {
-      const rotatableAxles = this.getRotatableAxles();
-      if (rotatableAxles.length === 0) {
-        return;
-      }
-      const { row, col } = rotatableAxles[Math.floor(Math.random() * rotatableAxles.length)];
-      this.setAxle(row, col, this.getAxle(row, col).rotateRandomly());
-    }
+    randomWalk(this, 100 * this.grid.length);
   }
 
   clone() {
@@ -729,7 +780,7 @@ function generateRandomState(rows, cols, mode) {
     }
     puzzle.shuffle();
 
-    if (!puzzle.isSolved()) {
+    if (!puzzle.isSolved() && !hasTooManyStuckCells(puzzle)) {
       return puzzle;
     }
   }
@@ -811,18 +862,8 @@ class HexBoard {
     return true;
   }
 
-  // Random walk of legal moves. Moves are reversible (blockedness of an axle
-  // depends only on its neighbors), so every state reached is solvable.
   shuffle() {
-    for (let step = 0; step < 100 * this.cells.length; step++) {
-      const movable = [];
-      for (let i = 0; i < this.cells.length; i++) {
-        if (this.canRotate(i)) movable.push(i);
-      }
-      if (movable.length === 0) return;
-      const i = movable[Math.floor(Math.random() * movable.length)];
-      this.grid[i] = this.grid[i].rotateRandomly();
-    }
+    randomWalk(this, 100 * this.grid.length);
   }
 
   clone() {
@@ -869,7 +910,7 @@ function generateHexState(radius, mode) {
     for (const axle of board.grid) axle.orientation = 0;
     board.shuffle();
 
-    if (!board.isSolved()) return board;
+    if (!board.isSolved() && !hasTooManyStuckCells(board)) return board;
   }
 }
 
