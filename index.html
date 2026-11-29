@@ -45,6 +45,12 @@ h1 {
   margin: 0 0 20px;
 }
 
+/* Rapid repeated taps shouldn't trigger double-tap zoom. */
+button,
+.hex {
+  touch-action: manipulation;
+}
+
 button:focus-visible,
 input:focus-visible {
   outline: 3px solid #008CBA;
@@ -106,6 +112,9 @@ input:focus-visible {
   background-color: #e0e0e0;
   position: relative;
   padding: 0;
+  /* Dots scale down on small cells so they stay clear of the arrow. */
+  --dot-size: clamp(5px, calc(var(--cell, 80px) * 0.075), 6px);
+  --dot-inset: clamp(1.5px, calc(var(--cell, 80px) * 0.05), 4px);
 }
 
 .axle-blocked {
@@ -117,21 +126,21 @@ input:focus-visible {
 }
 
 .dot {
-  width: 6px;
-  height: 6px;
+  width: var(--dot-size);
+  height: var(--dot-size);
   border-radius: 50%;
   background-color: black;
   position: absolute;
 }
 
-.dot-up        { top: 4px;    left: 50%; transform: translateX(-50%); }
-.dot-upright   { top: 4px;    right: 4px; }
-.dot-right     { top: 50%;    right: 4px; transform: translateY(-50%); }
-.dot-downright { bottom: 4px; right: 4px; }
-.dot-down      { bottom: 4px; left: 50%; transform: translateX(-50%); }
-.dot-downleft  { bottom: 4px; left: 4px; }
-.dot-left      { top: 50%;    left: 4px; transform: translateY(-50%); }
-.dot-upleft    { top: 4px;    left: 4px; }
+.dot-up        { top: var(--dot-inset);    left: 50%; transform: translateX(-50%); }
+.dot-upright   { top: var(--dot-inset);    right: var(--dot-inset); }
+.dot-right     { top: 50%;                 right: var(--dot-inset); transform: translateY(-50%); }
+.dot-downright { bottom: var(--dot-inset); right: var(--dot-inset); }
+.dot-down      { bottom: var(--dot-inset); left: 50%; transform: translateX(-50%); }
+.dot-downleft  { bottom: var(--dot-inset); left: var(--dot-inset); }
+.dot-left      { top: 50%;                 left: var(--dot-inset); transform: translateY(-50%); }
+.dot-upleft    { top: var(--dot-inset);    left: var(--dot-inset); }
 
 /* The arrow on every cell, square or hex. */
 .arrow-shape { fill: #111; }
@@ -177,6 +186,19 @@ input:focus-visible {
   border: 1px solid #ddd;
   border-radius: 5px;
   background-color: #f9f9f9;
+}
+
+#message-box.won {
+  background-color: #2e7d32;
+  border-color: #2e7d32;
+  color: #fff;
+  font-weight: 700;
+}
+
+/* A solved board is locked until a new game starts. */
+.solved .axle-button,
+.solved .hex {
+  cursor: default;
 }
 
 #row-col-inputs {
@@ -481,7 +503,11 @@ input[type=number] {
 </style>
 </head>
 <body>
-  <div id="app"></div>
+  <!-- React replaces this text once the scripts below have loaded. -->
+  <div id="app">
+    <p>Loading&hellip; If this message stays, check your connection and reload.</p>
+    <noscript><p>This puzzle needs JavaScript.</p></noscript>
+  </div>
 
 <script type="text/babel">
 const { useState, useEffect, useRef } = React;
@@ -844,6 +870,63 @@ function generateHexState(radius, mode) {
   }
 }
 
+// ---------- Saved game ----------
+
+// The prefix matters: localStorage is shared by everything on the same origin.
+const SAVE_KEY = 'axle-puzzle-save-v1';
+const MODE_NAMES = ['easy', 'normal', 'hard'];
+
+// Each cell is stored as [orientation, dot bitmask].
+function saveGame(settings, puzzle) {
+  try {
+    const cells = puzzle.grid.map(a =>
+      [a.orientation, a.blocks.reduce((mask, dot, d) => (dot ? mask | (1 << d) : mask), 0)]);
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ ...settings, cells }));
+  } catch (e) {
+    // Storage unavailable: the game just isn't remembered.
+  }
+}
+
+// Returns {grid, mode, rows, cols, radius, puzzle}, or null if there is no
+// usable saved game.
+function loadGame() {
+  const within = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+  try {
+    const save = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!save) return null;
+    const { grid, mode, rows, cols, radius, cells } = save;
+    if (!['square', 'hex'].includes(grid) || !MODE_NAMES.includes(mode) ||
+        !within(rows, MIN_SIZE, MAX_SIZE) || !within(cols, MIN_SIZE, MAX_SIZE) ||
+        !within(radius, MIN_RADIUS, MAX_RADIUS)) {
+      return null;
+    }
+    const hex = grid === 'hex';
+    const dirs = hex ? HEX_SIDES : 8;
+    const turns = hex ? HEX_SIDES : 4;
+    const CellType = hex ? HexAxle : Axle;
+    if (cells.length !== (hex ? hexCellCount(radius) : rows * cols)) return null;
+
+    const axles = cells.map(([orientation, mask]) => {
+      if (!within(orientation, 0, turns - 1) || !within(mask, 0, (1 << dirs) - 1)) {
+        throw new Error('bad saved cell');
+      }
+      return new CellType(orientation, Array.from({ length: dirs }, (_, d) => Boolean(mask & (1 << d))));
+    });
+    const puzzle = hex ? new HexBoard(radius, axles) : new PuzzleState(rows, cols, axles);
+    return { grid, mode, rows, cols, radius, puzzle };
+  } catch (e) {
+    return null;
+  }
+}
+
+// The saved game if there is one, otherwise a fresh default game.
+function initialGame() {
+  return loadGame() || {
+    grid: 'square', mode: 'normal', rows: 4, cols: 4, radius: DEFAULT_RADIUS,
+    puzzle: generateRandomState(4, 4, 'normal'),
+  };
+}
+
 // ---------- UI ----------
 
 // ---------- Arrow (shared by both boards) ----------
@@ -856,9 +939,31 @@ const ARROW_UNIT_PATH = 'M0,-0.5 L0.24,-0.12 H0.09 V0.4 H-0.09 V-0.12 H-0.24 Z';
 function SquareArrow({ orientation }) {
   return (
     <svg viewBox="-0.6 -0.6 1.2 1.2" aria-hidden="true">
-      <path className="arrow-shape" d={ARROW_UNIT_PATH} transform={`rotate(${orientation * 90})`} />
+      {/* The path spans y = -0.5..0.4, so shift it to be centered. */}
+      <path className="arrow-shape" d={ARROW_UNIT_PATH} transform={`rotate(${orientation * 90}) translate(0 0.05)`} />
     </svg>
   );
+}
+
+// ---------- Cell descriptions (for screen readers) ----------
+
+// Indexed by orientation.
+const SQUARE_ARROW_NAMES = ['up', 'right', 'down', 'left'];
+const HEX_ARROW_NAMES = ['up', 'upper right', 'lower right', 'down', 'lower left', 'upper left'];
+// Indexed by dot direction.
+const SQUARE_SIDE_NAMES = ['top', 'top right', 'right', 'bottom right', 'bottom', 'bottom left', 'left', 'top left'];
+const HEX_SIDE_NAMES = ['top', 'upper right', 'lower right', 'bottom', 'lower left', 'upper left'];
+
+function describeCell(position, arrowName, blocks, sideNames, free) {
+  const dots = sideNames.filter((_, d) => blocks[d]);
+  const dotText = dots.length ? `dots ${dots.join(', ')}` : 'no dots';
+  return `${position}: arrow ${arrowName}, ${dotText}${free ? '' : ', blocked'}`;
+}
+
+// Hexes form vertical columns, so describe them by column and height.
+function hexPosition({ q, r }, radius) {
+  const topR = Math.max(-radius, -q - radius);
+  return `Column ${q + radius + 1}, hex ${r - topR + 1} from top`;
 }
 
 // ---------- Hex rendering ----------
@@ -893,7 +998,7 @@ function hexViewBox(cells) {
 }
 
 // `onClick` omitted => purely decorative (used in the help example).
-function HexCell({ cell, axle, free, label, onClick }) {
+function HexCell({ cell, axle, free, locked, label, onClick }) {
   const [cx, cy] = hexCenter(cell);
   const interactive = !!onClick;
   return (
@@ -904,6 +1009,7 @@ function HexCell({ cell, axle, free, label, onClick }) {
         role: 'button',
         tabIndex: 0,
         'aria-label': label,
+        'aria-disabled': !free || locked,
         onClick,
         onKeyDown: (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
@@ -919,10 +1025,10 @@ function HexCell({ cell, axle, free, label, onClick }) {
   );
 }
 
-function HexBoardView({ board, onCellClick }) {
+function HexBoardView({ board, solved, onCellClick }) {
   const { viewBox, width } = hexViewBox(board.cells);
   return (
-    <div id="hex-box">
+    <div id="hex-box" className={solved ? 'solved' : ''}>
       <svg viewBox={viewBox} style={{ maxWidth: Math.min(width * 1.4, 520) }}>
         {board.cells.map((cell, i) => {
           const free = board.canRotate(i);
@@ -932,8 +1038,10 @@ function HexBoardView({ board, onCellClick }) {
               cell={cell}
               axle={board.grid[i]}
               free={free}
+              locked={solved}
               onClick={() => onCellClick(i)}
-              label={`Cell ${i + 1}${free ? '' : ', blocked'}`}
+              label={describeCell(hexPosition(cell, board.radius), HEX_ARROW_NAMES[board.grid[i].orientation],
+                                  board.grid[i].blocks, HEX_SIDE_NAMES, free)}
             />
           );
         })}
@@ -1034,12 +1142,13 @@ function HelpModal({ open, onClose, grid }) {
 
 // ---------- App ----------
 
-function AxleCell({ axle, free, onClick, label }) {
+function AxleCell({ axle, free, locked, onClick, label }) {
   return (
     <button
       className={`axle-button ${free ? 'axle-unblocked' : 'axle-blocked'}`}
       onClick={onClick}
       aria-label={label}
+      aria-disabled={!free || locked}
     >
       <SquareArrow orientation={axle.orientation} />
       {DIRECTION_INFO.map(([name], d) =>
@@ -1076,15 +1185,24 @@ function SizeControl({ label, value, min, max, onChange, suffix }) {
 }
 
 const App = () => {
-  const [grid, setGrid] = useState('square');
-  const [mode, setMode] = useState('normal');
-  const [rows, setRows] = useState(4);
-  const [cols, setCols] = useState(4);
-  const [radius, setRadius] = useState(DEFAULT_RADIUS);
-  // Lazy initializer: without the arrow, a whole new puzzle was generated (and
-  // thrown away) on every render.
-  const [puzzleState, setPuzzleState] = useState(() => generateRandomState(4, 4, 'normal'));
-  const [message, setMessage] = useState("");
+  // Lazy initializer so this runs once, not on every render.
+  const [initial] = useState(initialGame);
+  const [grid, setGrid] = useState(initial.grid);
+  const [mode, setMode] = useState(initial.mode);
+  const [rows, setRows] = useState(initial.rows);
+  const [cols, setCols] = useState(initial.cols);
+  const [radius, setRadius] = useState(initial.radius);
+  const [puzzleState, setPuzzleState] = useState(initial.puzzle);
+  // `id` changes with every announcement so that a repeated message is
+  // announced again by screen readers.
+  const [status, setStatus] = useState({ text: '', id: 0 });
+  const announce = (text) => setStatus(({ id }) => ({ text, id: id + 1 }));
+  const solved = puzzleState.isSolved();
+
+  useEffect(() => {
+    saveGame({ grid, mode, rows, cols, radius }, puzzleState);
+  }, [grid, mode, rows, cols, radius, puzzleState]);
+
   // Show the help on a player's first visit. The flag is written as soon as the
   // modal is shown, so a reload doesn't nag. If storage is unavailable (private
   // browsing etc.) we skip the auto-show rather than show it on every load.
@@ -1109,31 +1227,33 @@ const App = () => {
     setPuzzleState(next.grid === 'hex'
       ? generateHexState(next.radius, next.mode)
       : generateRandomState(next.rows, next.cols, next.mode));
-    setMessage("New Game Started!");
+    announce("New Game Started!");
   };
 
   const applyMove = (newState) => {
     setPuzzleState(newState);
-    setMessage(newState.isSolved() ? "You Win!" : "");
+    announce("");
   };
 
   const handleAxleClick = (r, c) => {
+    if (solved) return;
     const newState = puzzleState.clone();
     if (newState.canRotate(r, c)) {
       newState.setAxle(r, c, newState.getAxle(r, c).rotatedClockwise());
       applyMove(newState);
     } else {
-      setMessage("Cannot Rotate Axle");
+      announce("Cannot Rotate Axle");
     }
   };
 
   const handleHexClick = (i) => {
+    if (solved) return;
     const newState = puzzleState.clone();
     if (newState.canRotate(i)) {
       newState.grid[i] = newState.grid[i].rotatedClockwise();
       applyMove(newState);
     } else {
-      setMessage("Cannot Rotate Axle");
+      announce("Cannot Rotate Axle");
     }
   };
 
@@ -1151,7 +1271,7 @@ const App = () => {
             key={m}
             className={m === mode ? 'selected' : ''}
             aria-pressed={m === mode}
-            onClick={() => startNewGame({ mode: m })}
+            onClick={() => { if (m !== mode) startNewGame({ mode: m }); }}
           >
             {label}
           </button>
@@ -1185,9 +1305,9 @@ const App = () => {
         )}
       </div>
       {puzzleState instanceof HexBoard ? (
-        <HexBoardView board={puzzleState} onCellClick={handleHexClick} />
+        <HexBoardView board={puzzleState} solved={solved} onCellClick={handleHexClick} />
       ) : (
-        <div id="puzzle-box" style={{ '--cols': puzzleState.cols }}>
+        <div id="puzzle-box" className={solved ? 'solved' : ''} style={{ '--cols': puzzleState.cols }}>
           {Array.from({ length: puzzleState.rows }, (_, r) => (
             <div className="axle-row" key={r}>
               {Array.from({ length: puzzleState.cols }, (_, c) => {
@@ -1197,8 +1317,11 @@ const App = () => {
                     key={c}
                     axle={puzzleState.getAxle(r, c)}
                     free={free}
+                    locked={solved}
                     onClick={() => handleAxleClick(r, c)}
-                    label={`Row ${r + 1}, column ${c + 1}${free ? '' : ', blocked'}`}
+                    label={describeCell(`Row ${r + 1}, column ${c + 1}`,
+                                        SQUARE_ARROW_NAMES[puzzleState.getAxle(r, c).orientation],
+                                        puzzleState.getAxle(r, c).blocks, SQUARE_SIDE_NAMES, free)}
                   />
                 );
               })}
@@ -1206,7 +1329,9 @@ const App = () => {
           ))}
         </div>
       )}
-      <div id="message-box" role="status" aria-live="polite">{message}</div>
+      <div id="message-box" className={solved ? 'won' : ''} role="status" aria-live="polite">
+        <span key={solved ? 'won' : status.id}>{solved ? "You Win!" : status.text}</span>
+      </div>
       <div id="game-controls">
         <button id="new-game-button" onClick={() => startNewGame()}>New Game</button>
       </div>
